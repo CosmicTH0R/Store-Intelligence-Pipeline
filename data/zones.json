@@ -1,0 +1,70 @@
+{
+  "meta": {
+    "store": "Brigade Road Bangalore",
+    "frame_width": 1920,
+    "frame_height": 1080,
+    "note": "Polygons are pixel coordinates for a 1920x1080 frame. One camera per zone. The entrance zone uses a tripwire for directional enter/exit detection.",
+    "coordinate_system": "top-left origin, x right, y down"
+  },
+  "zones": [
+    {
+      "id": "entrance",
+      "label": "Store Entrance / Main Door",
+      "camera_keywords": ["entrance", "entry", "main_door", "door", "gate", "front"],
+      "polygon": [[640, 540], [1280, 540], [1280, 1080], [640, 1080]],
+      "tripwire": {
+        "enabled": true,
+        "y_ratio": 0.50,
+        "enter_direction": "up",
+        "exit_direction": "down",
+        "comment": "Centroid crossing from y > 50% to y < 50% = customer entering store"
+      },
+      "color_rgb": [0, 200, 80],
+      "description": "Main entrance. The primary zone for unique visitor session counting."
+    },
+    {
+      "id": "browsing_aisle_a",
+      "label": "Browsing Aisle A (Left Side)",
+      "camera_keywords": ["aisle_a", "aisle-a", "left_aisle", "left", "aisle1", "cam1"],
+      "polygon": [[0, 200], [900, 200], [900, 880], [0, 880]],
+      "tripwire": {
+        "enabled": false
+      },
+      "color_rgb": [30, 144, 255],
+      "description": "Left merchandise aisle. Appearance = enter, disappearance = exit."
+    },
+    {
+      "id": "browsing_aisle_b",
+      "label": "Browsing Aisle B (Right Side)",
+      "camera_keywords": ["aisle_b", "aisle-b", "right_aisle", "right", "aisle2", "cam2"],
+      "polygon": [[1020, 200], [1920, 200], [1920, 880], [1020, 880]],
+      "tripwire": {
+        "enabled": false
+      },
+      "color_rgb": [255, 140, 0],
+      "description": "Right merchandise aisle. Appearance = enter, disappearance = exit."
+    },
+    {
+      "id": "checkout_counter",
+      "label": "Checkout / Billing Counter",
+      "camera_keywords": ["checkout", "billing", "counter", "till", "pos", "cash"],
+      "polygon": [[200, 100], [1720, 100], [1720, 700], [200, 700]],
+      "tripwire": {
+        "enabled": false
+      },
+      "color_rgb": [220, 20, 60],
+      "description": "Billing area. Entities here are close to completing purchase. Counted for funnel stage 3."
+    },
+    {
+      "id": "back_of_store",
+      "label": "Back of Store / Stock Room",
+      "camera_keywords": ["back", "stock", "stockroom", "store_room", "rear", "backroom"],
+      "polygon": [[0, 0], [1920, 0], [1920, 1080], [0, 1080]],
+      "tripwire": {
+        "enabled": false
+      },
+      "color_rgb": [128, 0, 128],
+      "description": "Stock room and back office. Heavy traffic here signals staff activity. Used by staff classifier."
+    }
+  ]
+}

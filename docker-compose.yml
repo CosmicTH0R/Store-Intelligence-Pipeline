@@ -1,0 +1,183 @@
+################################################################################
+# Store Intelligence Pipeline — docker-compose.yml
+# ─────────────────────────────────────────────────
+# Startup order and health-check chain:
+#
+#   cv-service  ──(sentinel file)──►  analytics-service  ──(sentinel file)──►  api-gateway
+#
+# Docker Compose health checks are used to enforce the ordering.
+# Sentinel files (/db/.cv-service_ready, /db/.analytics-service_ready) are
+# created by each service when it completes its stage and is ready for the
+# downstream service.
+#
+# Override any default below via a .env file at project root.
+# See .env.example for the full list of available variables.
+################################################################################
+
+version: "3.9"
+
+services:
+
+  # ─── Stage A: Computer Vision Pipeline ─────────────────────────────────────
+  cv-service:
+    build:
+      context: .
+      dockerfile: cv_service/Dockerfile
+    image: store-intel/cv-service:latest
+    container_name: store-intel-cv
+    restart: "no"                        # run-to-completion service
+    environment:
+      # ── Pipeline mode ─────────────────────────────────────────────────────
+      SIMULATION_MODE:       "${SIMULATION_MODE:-true}"
+      SIMULATION_FALLBACK:   "${SIMULATION_FALLBACK:-true}"
+
+      # ── Store context ─────────────────────────────────────────────────────
+      STORE_DATE:            "${STORE_DATE:-2026-04-10}"
+
+      # ── Simulation parameters ─────────────────────────────────────────────
+      SIM_N_VISITORS:        "${SIM_N_VISITORS:-185}"
+      SIM_N_STAFF:           "${SIM_N_STAFF:-15}"
+      SIM_N_REENTRIES:       "${SIM_N_REENTRIES:-15}"
+      SIM_SEED:              "${SIM_SEED:-42}"
+
+      # ── YOLO / ByteTrack thresholds ───────────────────────────────────────
+      CONFIDENCE_THRESHOLD:  "${CONFIDENCE_THRESHOLD:-0.45}"
+      IOU_THRESHOLD:         "${IOU_THRESHOLD:-0.50}"
+      TRACKER_MAX_AGE:       "${TRACKER_MAX_AGE:-30}"
+      TRACKER_MIN_HITS:      "${TRACKER_MIN_HITS:-3}"
+      TRACKER_HIGH_THRESH:   "${TRACKER_HIGH_THRESH:-0.60}"
+      TRACKER_LOW_THRESH:    "${TRACKER_LOW_THRESH:-0.10}"
+
+      # ── Paths ─────────────────────────────────────────────────────────────
+      DB_PATH:               "/db/store.db"
+      DATA_DIR:              "/data"
+      ULTRALYTICS_HOME:      "/app/weights"
+      PYTHONPATH:            "/app"
+      PYTHONUNBUFFERED:      "1"
+
+    volumes:
+      - db-volume:/db          # shared SQLite DB
+      - ./data:/data:ro        # camera video files (read-only)
+
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import sqlite3, sys; \
+              conn = sqlite3.connect('/db/store.db'); \
+              rows = conn.execute(\"SELECT status FROM pipeline_status WHERE service='cv-service'\").fetchone(); \
+              conn.close(); \
+              sys.exit(0 if rows and rows[0] in ('running','complete') else 1)"]
+      interval: 10s
+      timeout:  5s
+      retries:  60             # wait up to 600s for CV processing to start
+      start_period: 30s
+
+
+  # ─── Stage B: Analytics / Session Engine ───────────────────────────────────
+  analytics-service:
+    build:
+      context: .
+      dockerfile: analytics_service/Dockerfile
+    image: store-intel/analytics-service:latest
+    container_name: store-intel-analytics
+    restart: "no"
+    depends_on:
+      cv-service:
+        condition: service_healthy
+
+    environment:
+      # ── Session engine tuning ─────────────────────────────────────────────
+      GRACE_WINDOW_SECONDS:  "${GRACE_WINDOW_SECONDS:-300}"
+      POLL_INTERVAL_SECONDS: "${POLL_INTERVAL_SECONDS:-60}"
+
+      # ── Staff classifier thresholds ───────────────────────────────────────
+      STAFF_MIN_CROSSINGS:   "${STAFF_MIN_CROSSINGS:-5}"
+      STAFF_MIN_DWELL_HOURS: "${STAFF_MIN_DWELL_HOURS:-4.0}"
+
+      # ── POS CSV column mapping ────────────────────────────────────────────
+      POS_CSV_PATH:          "/data/pos_data.csv"
+      POS_INVOICE_COLUMN:    "${POS_INVOICE_COLUMN:-invoice_number}"
+      POS_TIME_COLUMN:       "${POS_TIME_COLUMN:-order_time}"
+      POS_GMV_COLUMN:        "${POS_GMV_COLUMN:-GMV}"
+
+      # ── Store context ─────────────────────────────────────────────────────
+      STORE_DATE:            "${STORE_DATE:-2026-04-10}"
+
+      # ── Paths ─────────────────────────────────────────────────────────────
+      DB_PATH:               "/db/store.db"
+      PYTHONPATH:            "/app"
+      PYTHONUNBUFFERED:      "1"
+
+    volumes:
+      - db-volume:/db
+      - ./data:/data:ro
+
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import sqlite3, sys; \
+              conn = sqlite3.connect('/db/store.db'); \
+              rows = conn.execute(\"SELECT status FROM pipeline_status WHERE service='analytics-service'\").fetchone(); \
+              conn.close(); \
+              sys.exit(0 if rows and rows[0] == 'running' else 1)"]
+      interval: 10s
+      timeout:  5s
+      retries:  60
+      start_period: 15s
+
+
+  # ─── Stage C: API Gateway ───────────────────────────────────────────────────
+  api-gateway:
+    build:
+      context: .
+      dockerfile: api_gateway/Dockerfile
+    image: store-intel/api-gateway:latest
+    container_name: store-intel-api
+    restart: unless-stopped    # keep the API alive for evaluator queries
+    depends_on:
+      analytics-service:
+        condition: service_healthy
+
+    environment:
+      DB_PATH:          "/db/store.db"
+      API_PORT:         "8000"
+      PYTHONPATH:       "/app"
+      PYTHONUNBUFFERED: "1"
+
+    volumes:
+      - db-volume:/db          # read-only DB access (writes only needed for schema init)
+
+    ports:
+      - "${API_HOST_PORT:-8000}:8000"
+
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request, sys; \
+              r = urllib.request.urlopen('http://localhost:8000/health', timeout=3); \
+              sys.exit(0 if r.status == 200 else 1)"]
+      interval: 10s
+      timeout:  5s
+      retries:  12
+      start_period: 10s
+
+
+  # ─── Stage D: Frontend Dashboard ───────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: store-intel/frontend:latest
+    container_name: store-intel-frontend
+    restart: "no"
+    ports:
+      - "3000:3000"
+    depends_on:
+      api-gateway:
+        condition: service_started
+
+# ─── Volumes ─────────────────────────────────────────────────────────────────
+volumes:
+  db-volume:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=512m"           # in-memory tmpfs: fast, no disk I/O bottleneck

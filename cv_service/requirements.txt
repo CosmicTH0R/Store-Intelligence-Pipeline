@@ -1,0 +1,9 @@
+# cv_service/requirements.txt
+# Core computer-vision stack
+# PyTorch CPU-only (see Dockerfile for install command)
+ultralytics==8.2.2          # YOLOv8 + built-in ByteTrack
+opencv-python-headless>=4.8.0
+shapely>=2.0.0
+numpy>=1.24.0
+pyyaml>=6.0.0
+lapx>=0.5.2
